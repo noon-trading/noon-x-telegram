@@ -272,16 +272,14 @@ def deliver(target, body, items, footer, reply_to=None):
 # ---------------------------------------------------------------- ana akış
 def build_body(tweets, media_index):
     """Bir flood'daki tweetleri tek metin + medya listesine çevirir."""
-    parts, items = [], []
+    parts, items, quote = [], [], None
     for t in tweets:
         txt = html.escape(tweet_text(t))
-        q = quoted_url(t)
-        if q:
-            txt += f'\n\n↪️ <a href="{q}">Alıntılanan gönderi</a>'
+        quote = quote or quoted_url(t)
         if txt:
             parts.append(txt)
         items.extend(media_for(t, media_index))
-    return "\n\n".join(parts), items[:10]
+    return "\n\n".join(parts), items[:10], quote
 
 
 def main():
@@ -321,11 +319,12 @@ def main():
 
     for conv in order:
         group_tweets = threads[conv]
-        body, items = build_body(group_tweets, media_index)
+        body, items, quote = build_body(group_tweets, media_index)
         link = tweet_url(group_tweets[0]["id"])
         prev = sent_map.get(conv)
-        ch_footer = f"\n\n💬 <a href=\"{SOHBET_URL}\">Sohbet grubu</a> · <a href=\"{link}\">𝕏'te gör</a>"
-        gr_footer = f"\n\n<a href=\"{link}\">𝕏'te gör</a>"
+        q_part = f" · ↪️ <a href=\"{quote}\">Alıntılanan gönderi</a>" if quote else ""
+        ch_footer = f"\n\n💬 <a href=\"{SOHBET_URL}\">Sohbet grubu</a>{q_part} · <a href=\"{link}\">𝕏'te gör</a>"
+        gr_footer = f"\n\n<a href=\"{link}\">𝕏'te gör</a>{q_part}"
 
         fails = state.setdefault("fails", {})
         try:
