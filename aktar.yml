@@ -1,0 +1,38 @@
+name: X -> Telegram
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aktar
+  cancel-in-progress: false
+
+jobs:
+  aktar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Yeni tweetleri aktar
+        env:
+          X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: python bot.py
+      - name: Durumu kaydet
+        run: |
+          if ! git diff --quiet -- state.json 2>/dev/null || [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "noon-bot"
+            git config user.email "noon-bot@users.noreply.github.com"
+            git add state.json
+            git commit -m "durum güncellendi"
+            git push
+          fi
