@@ -368,9 +368,18 @@ def loop():
     if minutes <= 0:
         main()
         return
-    end = time.time() + minutes * 60
+    end = float(os.environ.get("LOOP_END") or (time.time() + minutes * 60))
+    os.environ["LOOP_END"] = str(end)
+    me = os.path.abspath(__file__)
     while time.time() < end:
         started = time.time()
+        # GitHub'da yeni kod varsa kendini onunla yeniden başlat
+        if os.environ.get("GIT_COMMIT_STATE") == "1":
+            before = open(me, "rb").read()
+            subprocess.run(["git", "pull", "-q", "--rebase"], check=False)
+            if open(me, "rb").read() != before:
+                print("Yeni kod bulundu, bot yeniden başlatılıyor.")
+                os.execv(sys.executable, [sys.executable, me])
         try:
             main()
         except RateLimited:
