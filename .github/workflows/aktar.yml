@@ -1,12 +1,15 @@
 name: X -> Telegram
 
+# Bot tek bir uzun işte her 60 saniyede bir kontrol eder (~5,5 saat),
+# bitince kendini yeniden başlatır. Saatlik zamanlayıcı sadece yedektir.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: aktar
@@ -15,24 +18,34 @@ concurrency:
 jobs:
   aktar:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install requests
-      - name: Yeni tweetleri aktar
+      - name: Git ayarı
+        run: |
+          echo "START=$(date +%s)" >> "$GITHUB_ENV"
+          git config user.name "noon-bot"
+          git config user.email "noon-bot@users.noreply.github.com"
+      - name: Tweetleri aktar (döngü)
         env:
           X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          LOOP_MINUTES: "330"
+          POLL_SECONDS: "60"
+          GIT_COMMIT_STATE: "1"
         run: python bot.py
-      - name: Durumu kaydet
+      - name: Kendini yeniden başlat
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Hızlı çöken bir işte sonsuz yeniden başlatma olmasın: en az 10 dk çalıştıysa
         run: |
-          if ! git diff --quiet -- state.json 2>/dev/null || [ -n "$(git status --porcelain state.json)" ]; then
-            git config user.name "noon-bot"
-            git config user.email "noon-bot@users.noreply.github.com"
-            git add state.json
-            git commit -m "durum güncellendi"
-            git push
+          if [ $(( $(date +%s) - START )) -gt 600 ]; then
+            gh workflow run aktar.yml --ref main --repo ${{ github.repository }}
+          else
+            echo "İş çok kısa sürdü, yeniden başlatılmadı (saatlik yedek devreye girer)."
           fi
