@@ -111,8 +111,16 @@ def tweet_text(t):
         if u.get("media_key") or "/photo/" in u.get("expanded_url", "") or "/video/" in u.get("expanded_url", ""):
             text = text.replace(short, "")
         else:
-            text = text.replace(short, u.get("expanded_url") or short)
+            exp = u.get("expanded_url") or ""
+            if exp.startswith("http"):
+                text = text.replace(short, exp)
+            else:
+                # X coin etiketleri ($BCH vb.) "bitcoin-cash:native" gibi gelir: görünen hâlini koru
+                text = text.replace(short, u.get("display_url") or "")
     text = re.sub(r"https://t\.co/\w+\s*$", "", text)  # sondaki kalan medya linki
+    for c in entities.get("cashtags", []):
+        tag = "$" + c.get("tag", "")
+        text = re.sub(r"\b[a-z0-9-]+:native\b", tag, text, count=1) if tag not in text else text
     return html.unescape(text).strip()
 
 
