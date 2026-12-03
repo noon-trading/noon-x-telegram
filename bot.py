@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import time
 
 import requests
@@ -42,9 +43,27 @@ def load_state():
 def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
+    if os.environ.get("GIT_COMMIT_STATE") == "1":
+        git_commit_state()
+
+
+def git_commit_state():
+    """Durum dosyasını hemen repoya yaz (iş yarıda kesilse bile tekrar gönderim olmasın)."""
+    if not subprocess.run(["git", "status", "--porcelain", STATE_FILE], capture_output=True, text=True).stdout.strip():
+        return
+    subprocess.run(["git", "add", STATE_FILE], check=False)
+    subprocess.run(["git", "commit", "-q", "-m", "durum güncellendi"], check=False)
+    for _ in range(3):
+        if subprocess.run(["git", "push", "-q"], check=False).returncode == 0:
+            return
+        subprocess.run(["git", "pull", "-q", "--rebase"], check=False)
 
 
 # ---------------------------------------------------------------- X
+class RateLimited(Exception):
+    pass
+
+
 def x_get(path, params=None):
     r = requests.get(
         f"{X_API}{path}",
@@ -53,8 +72,7 @@ def x_get(path, params=None):
         timeout=30,
     )
     if r.status_code == 429:
-        print("X rate limit, sonraki turda denenecek.")
-        sys.exit(0)
+        raise RateLimited()
     r.raise_for_status()
     return r.json()
 
@@ -301,10 +319,25 @@ def main():
         ch_footer = f"\n\n💬 <a href=\"{SOHBET_URL}\">Sohbet grubu</a> · <a href=\"{link}\">𝕏'te gör</a>"
         gr_footer = f"\n\n<a href=\"{link}\">𝕏'te gör</a>"
 
-        ch_id = deliver(channel, body, items, ch_footer, reply_to=(prev or {}).get("ch"))
-        gr_id = deliver(group, body, items, gr_footer, reply_to=(prev or {}).get("gr"))
-        if not prev:
-            sent_map[conv] = {"ch": ch_id, "gr": gr_id}
+        fails = state.setdefault("fails", {})
+        try:
+            if not (prev or {}).get("ch_done_" + group_tweets[-1]["id"]):
+                ch_id = deliver(channel, body, items, ch_footer, reply_to=(prev or {}).get("ch"))
+                prev = sent_map.setdefault(conv, prev or {})
+                prev.setdefault("ch", ch_id)
+                prev["ch_done_" + group_tweets[-1]["id"]] = True
+                save_state(state)
+            gr_id = deliver(group, body, items, gr_footer, reply_to=prev.get("gr"))
+            prev.setdefault("gr", gr_id)
+            prev.pop("ch_done_" + group_tweets[-1]["id"], None)
+            fails.pop(conv, None)
+        except Exception as e:
+            fails[conv] = fails.get(conv, 0) + 1
+            save_state(state)
+            if fails[conv] < 3:
+                raise
+            print(f"3 denemede gönderilemedi, atlanıyor: {link} ({e})")
+            fails.pop(conv, None)
 
         # Her gönderiden sonra kaydet: hata olursa aynı tweet iki kez gitmez
         state["last_id"] = max(group_tweets, key=lambda t: int(t["id"]))["id"]
@@ -321,5 +354,26 @@ def main():
     save_state(state)
 
 
+def loop():
+    """LOOP_MINUTES boyunca her POLL_SECONDS'ta bir kontrol et."""
+    minutes = float(os.environ.get("LOOP_MINUTES", "0"))
+    every = int(os.environ.get("POLL_SECONDS", "60"))
+    if minutes <= 0:
+        main()
+        return
+    end = time.time() + minutes * 60
+    while time.time() < end:
+        started = time.time()
+        try:
+            main()
+        except RateLimited:
+            print("X rate limit; 5 dk bekleniyor.")
+            time.sleep(300)
+            continue
+        except Exception as e:  # tek hatada döngü durmasın
+            print(f"Hata: {e}")
+        time.sleep(max(5, every - (time.time() - started)))
+
+
 if __name__ == "__main__":
-    main()
+    loop()
